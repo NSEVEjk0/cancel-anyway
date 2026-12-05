@@ -3,7 +3,9 @@
 // React client. All geometry is in a fixed 960x500 field; the client scales it.
 
 export const FIELD = { width: 960, height: 500 };
-export const TIME_LIMIT = 60_000;
+// No in-game time limit — it's a fastest-time speedrun. This is only a sanity
+// cap used to reject absurd submitted scores.
+export const MAX_SCORE_MS = 20 * 60_000;
 export const TOTAL_CHANCES = 3;
 
 export type Axis = 'x' | 'y';
@@ -239,7 +241,7 @@ export function wavesAt(stage: Stage, stageTime: number): (WaveInstance | null)[
   return stage.secondary ? [primary, waveAt(stage, stageTime, stage.secondary)] : [primary];
 }
 
-export type RunResult = 'cancelled' | 'expired' | 'blocked' | null;
+export type RunResult = 'cancelled' | 'blocked' | null;
 
 export interface Run {
   stage: number;
@@ -276,11 +278,6 @@ export function advance(run: Run, delta: number, pointer: Pointer): void {
   const stage = STAGES[run.stage]!;
   run.elapsed += delta;
   run.stageTime += delta;
-  if (run.elapsed >= TIME_LIMIT) {
-    run.elapsed = TIME_LIMIT;
-    run.result = 'expired';
-    return;
-  }
 
   if (
     pointer.inside &&
@@ -323,9 +320,12 @@ export function formatDuration(milliseconds: number): string {
   return (milliseconds / 1000).toFixed(2) + ' s';
 }
 
-export function countdown(milliseconds: number): string {
-  const seconds = Math.ceil(milliseconds / 1000);
-  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+// Elapsed-time clock for the speedrun HUD: m:ss.t (counts up, no limit).
+export function formatElapsed(milliseconds: number): string {
+  const tenths = Math.floor(milliseconds / 100);
+  const mins = Math.floor(tenths / 600);
+  const secs = Math.floor((tenths % 600) / 10);
+  return mins + ':' + String(secs).padStart(2, '0') + '.' + (tenths % 10);
 }
 
 export function todayKey(now: Date): string {

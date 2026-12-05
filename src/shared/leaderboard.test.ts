@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   BOARD_SIZE,
+  MAX_SCORE_MS,
   bestKey,
   boardKey,
   readBest,
@@ -88,7 +89,8 @@ const POST = 't1';
 test('validScore accepts good runs and rejects junk', () => {
   assert.equal(validScore({ time: 30000, hits: 1 }), true);
   assert.equal(validScore({ time: 0, hits: 0 }), false);
-  assert.equal(validScore({ time: 60000, hits: 0 }), false);
+  assert.equal(validScore({ time: 60000, hits: 0 }), true);
+  assert.equal(validScore({ time: MAX_SCORE_MS + 1, hits: 0 }), false);
   assert.equal(validScore({ time: 30000, hits: 3 }), false);
   assert.equal(validScore({ time: 30000, hits: 1.5 }), false);
   assert.equal(validScore(null), false);

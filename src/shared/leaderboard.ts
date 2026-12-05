@@ -7,7 +7,8 @@
 
 import type { LeaderboardEntry, Score } from './api';
 
-export const TIME_LIMIT = 60_000;
+// No in-game limit (fastest-time speedrun); sanity cap for submitted scores.
+export const MAX_SCORE_MS = 20 * 60_000;
 export const TOTAL_CHANCES = 3;
 export const BOARD_SIZE = 10;
 
@@ -53,7 +54,7 @@ export function validScore(input: unknown): input is Score {
     typeof s.time === 'number' &&
     Number.isFinite(s.time) &&
     s.time > 0 &&
-    s.time < TIME_LIMIT &&
+    s.time < MAX_SCORE_MS &&
     typeof s.hits === 'number' &&
     Number.isInteger(s.hits) &&
     s.hits >= 0 &&

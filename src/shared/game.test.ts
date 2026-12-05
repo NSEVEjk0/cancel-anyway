@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   STAGES,
-  TIME_LIMIT,
+  MAX_SCORE_MS,
   TOTAL_CHANCES,
   advance,
   betterScore,
@@ -58,11 +58,11 @@ test('holding in one place costs all 3 lives', () => {
   assert.equal(run.hits, TOTAL_CHANCES);
 });
 
-test('precise dodges can clear all five levels within a minute', () => {
+test('precise dodges can clear all five levels (fastest-time speedrun)', () => {
   const run = createRun();
   const splits: number[] = [];
   let started = 0;
-  while (run.elapsed < TIME_LIMIT && !run.result) {
+  while (run.elapsed < MAX_SCORE_MS && !run.result) {
     const index = run.stage;
     const stage = STAGES[index]!;
     const aimed = aimAtTarget(stage);
@@ -80,7 +80,7 @@ test('precise dodges can clear all five levels within a minute', () => {
   assert.equal(splits.length, 5);
   assert.ok(splits[3]! > splits[2]! && splits[3]! - splits[2]! < 2_500, splits);
   assert.ok(splits[4]! > splits[3]! + 5_000, splits);
-  assert.ok(run.elapsed < TIME_LIMIT);
+  assert.ok(run.elapsed < MAX_SCORE_MS);
 });
 
 test('a pop-up from the second direction can cost a life in Final Offer', () => {
@@ -107,15 +107,14 @@ test('a pop-up from the second direction can cost a life in Final Offer', () => 
   assert.equal(run.hits, 1);
 });
 
-test('the clock stops at one minute and a finished run stays finished', () => {
+test('there is no time limit: a run only ends on a win or 3 hits', () => {
   const run = createRun();
   const aim = { ...aimAtTarget(), inside: false };
-  advance(run, TIME_LIMIT + 25, aim);
-  assert.equal(run.result, 'expired');
-  assert.equal(run.elapsed, TIME_LIMIT);
+  advance(run, MAX_SCORE_MS + 25, aim);
+  assert.equal(run.result, null, 'no expiry — still playing');
+  assert.equal(run.elapsed, MAX_SCORE_MS + 25);
   advance(run, 100, aimAtTarget());
-  assert.equal(run.elapsed, TIME_LIMIT);
-  assert.equal(run.held, 0);
+  assert.equal(run.held, 100, 'holding still fills after the old limit');
 });
 
 test('a faster run wins and ties go to the player with more lives left', () => {

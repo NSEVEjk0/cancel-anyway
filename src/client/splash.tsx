@@ -14,7 +14,7 @@ export const Splash = () => {
         <h1>
           Cancel Anyway<span>.</span>
         </h1>
-        <p className="ca-tag">You have 60 seconds to cancel a subscription.</p>
+        <p className="ca-tag">Cancel the subscription as fast as you can.</p>
         <p className="ca-sub">
           Hold the green button. Dodge the pop-ups. Five levels of dark
           patterns stand between you and a cancelled plan.

@@ -6,14 +6,14 @@ import { createRoot } from 'react-dom/client';
 import {
   FIELD,
   STAGES,
-  TIME_LIMIT,
+  MAX_SCORE_MS,
   TOTAL_CHANCES,
   advance,
   betterScore,
   contains,
-  countdown,
   createRun,
   formatDuration,
+  formatElapsed,
   wavesAt,
 } from '../shared/game';
 import type { Pointer, Run, WaveInstance } from '../shared/game';
@@ -31,7 +31,7 @@ function loadBest(): Score | null {
     if (
       Number.isFinite(score.time) &&
       score.time > 0 &&
-      score.time < TIME_LIMIT &&
+      score.time < MAX_SCORE_MS &&
       Number.isInteger(score.hits) &&
       score.hits >= 0 &&
       score.hits < TOTAL_CHANCES
@@ -177,7 +177,7 @@ const App = () => {
       setMode('finished');
       modeRef.current = 'finished';
       tone(won ? 'win' : 'lose');
-      const title = won ? 'Subscription cancelled' : finalRun.result === 'expired' ? 'Time ran out' : 'Cancellation blocked';
+      const title = won ? 'Subscription cancelled' : 'Cancellation blocked';
       setAnnounce(title);
       if (won && !submittedRef.current) {
         submittedRef.current = true;
@@ -387,7 +387,7 @@ const App = () => {
           <h1>
             Cancel Anyway<span>.</span>
           </h1>
-          <p>You have 60 seconds to cancel a subscription.</p>
+          <p>Cancel the subscription as fast as you can.</p>
         </div>
         <div className="ca-tools">
           <button className="ca-tool" type="button" aria-pressed={soundOn} onClick={() => void toggleSound()}>
@@ -435,9 +435,9 @@ const App = () => {
             ))}
           </ol>
           <div className="ca-clock">
-            <span>Time left</span>
-            <output aria-label="Time left" className={TIME_LIMIT - run.elapsed <= 10_000 ? 'urgent' : undefined}>
-              {countdown(TIME_LIMIT - run.elapsed)}
+            <span>Time</span>
+            <output aria-label="Elapsed time" className="ca-elapsed">
+              {formatElapsed(run.elapsed)}
             </output>
           </div>
         </div>
@@ -547,7 +547,7 @@ const App = () => {
               <h2>
                 {mode === 'ready' && 'Ready to cancel?'}
                 {mode === 'paused' && 'Paused'}
-                {mode === 'finished' && (won ? 'Subscription cancelled' : run.result === 'expired' ? 'Time ran out' : 'Cancellation blocked')}
+                {mode === 'finished' && (won ? 'Subscription cancelled' : 'Cancellation blocked')}
               </h2>
               <p>
                 {mode === 'ready' && 'Hold the green button to fill it up. Get out of the way when a pop-up comes through.'}
@@ -691,7 +691,7 @@ const App = () => {
               you’re on a touchscreen. Go back after the pop-up passes.
             </p>
             <p>On a keyboard, move with the arrow keys or WASD and hold Space. Press Escape to pause.</p>
-            <p>You have 60 seconds and 3 lives. Finish all 5 levels to set a best time.</p>
+            <p>You have 3 lives. Clear all 5 levels as fast as you can to set a best time.</p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
