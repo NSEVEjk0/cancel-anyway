@@ -18,7 +18,7 @@ import {
   formatElapsed,
 } from '../shared/game';
 import type { GameMode, Pointer, Run, WaveInstance } from '../shared/game';
-import type { InitResponse, LeaderboardEntry, Score, SubmitResponse } from '../shared/api';
+import type { LeaderboardEntry, Score, SubmitResponse } from '../shared/api';
 
 type Mode = 'ready' | 'playing' | 'paused' | 'finished';
 
@@ -63,6 +63,10 @@ const App = () => {
   const [best, setBest] = useState<Score | null>(() => loadBest());
   const [username, setUsername] = useState<string>('you');
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [boards, setBoards] = useState<{ speedrun: LeaderboardEntry[]; endless: LeaderboardEntry[] }>({
+    speedrun: [],
+    endless: [],
+  });
   const [today, setToday] = useState<string>('');
   const [rank, setRank] = useState<number | null>(null);
   const [soundOn, setSoundOn] = useState(false);
@@ -89,43 +93,49 @@ const App = () => {
 
   /* ------------------------------ server sync ----------------------------- */
 
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const res = await fetch(`/api/init?mode=${selectedMode}`);
-        if (!res.ok) return;
-        const data: InitResponse = await res.json();
-        if (!alive) return;
-        setUsername(data.username || 'you');
-        setLeaderboard(data.leaderboard ?? []);
-        setToday(data.today ?? '');
-        if (data.best) setBest(data.best);
-      } catch {
-        // Offline is fine — the game still plays.
-      }
-    })();
-    return () => {
-      alive = false;
-    };
+  const loadBoards = useCallback(async () => {
+    try {
+      const [s, e] = await Promise.all([
+        fetch('/api/init?mode=speedrun').then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/init?mode=endless').then((r) => (r.ok ? r.json() : null)),
+      ]);
+      const sb: LeaderboardEntry[] = s?.leaderboard ?? [];
+      const eb: LeaderboardEntry[] = e?.leaderboard ?? [];
+      setBoards({ speedrun: sb, endless: eb });
+      setLeaderboard(selectedMode === 'endless' ? eb : sb);
+      setToday(s?.today ?? e?.today ?? '');
+      const b = selectedMode === 'endless' ? e?.best : s?.best;
+      setBest(b ?? null);
+      if (s?.username) setUsername(s.username);
+    } catch {
+      // Offline is fine — the game still plays.
+    }
   }, [selectedMode]);
 
-  const submitScore = useCallback(async (score: Score) => {
-    try {
-      const res = await fetch('/api/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(score),
-      });
-      if (!res.ok) return;
-      const data: SubmitResponse = await res.json();
-      setLeaderboard(data.leaderboard ?? []);
-      setBest(data.best ?? score);
-      setRank(data.rank ?? null);
-    } catch {
-      // Keep the local best even if the leaderboard is unreachable.
-    }
-  }, []);
+  useEffect(() => {
+    void loadBoards();
+  }, [loadBoards]);
+
+  const submitScore = useCallback(
+    async (score: Score) => {
+      try {
+        const res = await fetch('/api/submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(score),
+        });
+        if (!res.ok) return;
+        const data: SubmitResponse = await res.json();
+        setLeaderboard(data.leaderboard ?? []);
+        setBoards((prev) => ({ ...prev, [selectedMode]: data.leaderboard ?? [] }));
+        setBest(data.best ?? score);
+        setRank(data.rank ?? null);
+      } catch {
+        // Keep the local best even if the leaderboard is unreachable.
+      }
+    },
+    [selectedMode]
+  );
 
   /* -------------------------------- audio -------------------------------- */
 
@@ -605,6 +615,36 @@ const App = () => {
                     <button className="ca-secondary" type="button" onClick={() => start('endless')}>
                       Endless ∞
                     </button>
+                    <div className="ca-home-boards">
+                      <div className="ca-home-col">
+                        <h3>Speedrun</h3>
+                        {boards.speedrun.length === 0 ? (
+                          <p className="ca-home-empty">No runs yet</p>
+                        ) : (
+                          boards.speedrun.slice(0, 5).map((e, i) => (
+                            <div key={`s${i}`} className="ca-home-row">
+                              <span className="ca-home-rank">{i + 1}</span>
+                              <span className="ca-home-name">{e.username}</span>
+                              <span className="ca-home-val">{formatDuration(e.time)}</span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                      <div className="ca-home-col">
+                        <h3>Endless</h3>
+                        {boards.endless.length === 0 ? (
+                          <p className="ca-home-empty">No runs yet</p>
+                        ) : (
+                          boards.endless.slice(0, 5).map((e, i) => (
+                            <div key={`e${i}`} className="ca-home-row">
+                              <span className="ca-home-rank">{i + 1}</span>
+                              <span className="ca-home-name">{e.username}</span>
+                              <span className="ca-home-val">d{e.depth ?? 0}</span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
                   </>
                 )}
                 {mode === 'paused' && (
