@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { context, redis, reddit } from '@devvit/web/server';
-import type { ErrorResponse, InitResponse, SubmitResponse } from '../../shared/api';
+import type { ErrorResponse, GameMode, InitResponse, SubmitResponse } from '../../shared/api';
 import {
   readBest,
   readBoard,
@@ -12,8 +12,11 @@ import type { BoardStore } from '../../shared/leaderboard';
 
 export const api = new Hono();
 
-// The Devvit Redis client satisfies the BoardStore surface the leaderboard needs.
 const store = redis as unknown as BoardStore;
+
+function parseMode(input: string | undefined): GameMode {
+  return input === 'endless' ? 'endless' : 'speedrun';
+}
 
 api.get('/init', async (c) => {
   const { postId } = context;
@@ -26,10 +29,11 @@ api.get('/init', async (c) => {
   }
 
   try {
+    const mode = parseMode(c.req.query('mode'));
     const username = (await reddit.getCurrentUsername()) ?? 'anonymous';
     const day = todayKey(new Date());
     const [leaderboard, best] = await Promise.all([
-      readBoard(store, postId, day),
+      readBoard(store, postId, day, mode),
       readBest(store, postId, username),
     ]);
 
@@ -37,6 +41,7 @@ api.get('/init', async (c) => {
       type: 'init',
       postId,
       username,
+      mode,
       best,
       leaderboard,
       today: day,
@@ -65,12 +70,18 @@ api.post('/submit', async (c) => {
   if (!validScore(body)) {
     return c.json<ErrorResponse>({ status: 'error', message: 'invalid score' }, 400);
   }
-  const score = { time: Math.round(body.time), hits: body.hits };
+  const mode: GameMode = body.mode === 'endless' ? 'endless' : 'speedrun';
+  const score = {
+    time: Math.round(body.time),
+    hits: body.hits,
+    mode,
+    ...(mode === 'endless' ? { depth: body.depth } : {}),
+  };
 
   try {
     const username = (await reddit.getCurrentUsername()) ?? 'anonymous';
     const day = todayKey(new Date());
-    const result = await submitRun(store, { postId, day, username, score });
+    const result = await submitRun(store, { postId, day, mode, username, score });
 
     return c.json<SubmitResponse>({
       type: 'submit',

@@ -1,18 +1,18 @@
 // Daily leaderboard logic — pure and Redis-agnostic so it can be unit-tested.
 //
-// Model: one sorted-set entry per player per day, keyed by the player's name
-// (stable member) with score = best time. Hits (lives used) live in a parallel
-// hash because a sorted-set member is just a string. Re-adding the same member
-// with a lower score updates the player's standing in place — no duplicates.
+// Two modes share one store:
+//  - speedrun: score = clear time (lower is better).
+//  - endless:  score = stages cleared / depth (higher is better); stored as a
+//              negative so ascending rank still means "best first".
+// One sorted-set entry per player per day per mode (stable member = username);
+// hits live in a parallel hash. Re-adding the same member with a better score
+// updates the player in place — no duplicates.
 
-import type { LeaderboardEntry, Score } from './api';
+import type { GameMode, LeaderboardEntry, Score } from './api';
 
-// No in-game limit (fastest-time speedrun); sanity cap for submitted scores.
 export const MAX_SCORE_MS = 20 * 60_000;
-export const TOTAL_CHANCES = 3;
 export const BOARD_SIZE = 10;
 
-/** Minimal Redis surface the leaderboard needs (subset of Devvit's client). */
 export interface BoardStore {
   zAdd(key: string, member: { score: number; member: string }): Promise<unknown>;
   zScore(key: string, member: string): Promise<number | undefined>;
@@ -35,12 +35,17 @@ export function todayKey(now: Date): string {
   return now.toISOString().slice(0, 10);
 }
 
-export function boardKey(postId: string, day: string): string {
-  return `ca:board:${postId}:${day}`;
+export function boardKey(postId: string, day: string, mode: GameMode): string {
+  return `ca:board:${postId}:${day}:${mode}`;
 }
 
-export function hitsKey(postId: string, day: string): string {
-  return `ca:hits:${postId}:${day}`;
+export function entryKey(
+  postId: string,
+  day: string,
+  mode: GameMode,
+  username: string
+): string {
+  return `ca:entry:${postId}:${day}:${mode}:${username}`;
 }
 
 export function bestKey(postId: string, username: string): string {
@@ -50,7 +55,7 @@ export function bestKey(postId: string, username: string): string {
 export function validScore(input: unknown): input is Score {
   if (!input || typeof input !== 'object') return false;
   const s = input as Record<string, unknown>;
-  return (
+  const base =
     typeof s.time === 'number' &&
     Number.isFinite(s.time) &&
     s.time > 0 &&
@@ -58,25 +63,40 @@ export function validScore(input: unknown): input is Score {
     typeof s.hits === 'number' &&
     Number.isInteger(s.hits) &&
     s.hits >= 0 &&
-    s.hits < TOTAL_CHANCES
-  );
+    s.hits < 3;
+  if (!base) return false;
+  if (s.mode === 'endless') {
+    return typeof s.depth === 'number' && Number.isInteger(s.depth) && s.depth > 0;
+  }
+  return s.mode === undefined || s.mode === 'speedrun';
 }
 
-/** Top N of a day's board, lowest time first. */
+/** The value stored in the sorted set — lower always means better. */
+function sortScore(score: Score): number {
+  if (score.mode === 'endless') return -(score.depth ?? 0);
+  // Speedrun: time, with fewer hits as a fractional tiebreak.
+  return score.time + score.hits / 1000;
+}
+
+/** Top N of a day's board for a mode, best first. */
 export async function readBoard(
   store: BoardStore,
   postId: string,
   day: string,
+  mode: GameMode,
   size = BOARD_SIZE
 ): Promise<LeaderboardEntry[]> {
-  const rows = await store.zRange(boardKey(postId, day), 0, size - 1, { by: 'rank' });
-  const hits = hitsKey(postId, day);
+  const rows = await store.zRange(boardKey(postId, day, mode), 0, size - 1, { by: 'rank' });
   return Promise.all(
-    rows.map(async (row) => ({
-      username: row.member,
-      time: row.score,
-      hits: Number(await store.hGet(hits, row.member)) || 0,
-    }))
+    rows.map(async (row) => {
+      const raw = await store.get(entryKey(postId, day, mode, row.member));
+      if (!raw) return { username: row.member, time: MAX_SCORE_MS, hits: 0 } as LeaderboardEntry;
+      try {
+        return JSON.parse(raw) as LeaderboardEntry;
+      } catch {
+        return { username: row.member, time: MAX_SCORE_MS, hits: 0 } as LeaderboardEntry;
+      }
+    })
   );
 }
 
@@ -95,53 +115,61 @@ export async function readBest(
   }
 }
 
+/** Is `a` a better all-time run than `b` for the same mode? */
+function betterAllTime(a: Score, b: Score | null): boolean {
+  if (!b) return true;
+  if (a.mode === 'endless' || b.mode === 'endless') {
+    return (a.depth ?? 0) > (b.depth ?? 0);
+  }
+  return a.time < b.time || (a.time === b.time && a.hits < b.hits);
+}
+
 export interface SubmitResult {
   best: Score;
   leaderboard: LeaderboardEntry[];
   rank: number | null;
 }
 
-/** Record a finished run; keep each player's single best of the day. */
+/** Record a finished run; keep each player's single best of the day for the mode. */
 export async function submitRun(
   store: BoardStore,
-  input: { postId: string; day: string; username: string; score: Score; size?: number }
+  input: { postId: string; day: string; mode: GameMode; username: string; score: Score; size?: number }
 ): Promise<SubmitResult> {
-  const { postId, day, username, score } = input;
+  const { postId, day, mode, username, score } = input;
   const size = input.size ?? BOARD_SIZE;
-  const bKey = boardKey(postId, day);
-  const hKey = hitsKey(postId, day);
+  const bKey = boardKey(postId, day, mode);
+  const eKey = entryKey(postId, day, mode, username);
 
   const existing = await store.zScore(bKey, username);
-  const existingHits =
-    existing === undefined ? undefined : Number(await store.hGet(hKey, username)) || 0;
-  const improved =
-    existing === undefined ||
-    score.time < existing ||
-    (score.time === existing && score.hits < existingHits!);
+  const cand = sortScore(score);
+  const improved = existing === undefined || cand < existing;
 
   if (improved) {
-    await store.zAdd(bKey, { score: score.time, member: username });
-    await store.hSet(hKey, { [username]: String(score.hits) });
-    // Trim to the top N — but only when the set actually exceeds N, otherwise a
-    // negative stop index would wrap and drop the fastest players.
+    const entry: LeaderboardEntry = {
+      username,
+      time: Math.round(score.time),
+      hits: score.hits,
+    };
+    if (mode === 'endless') entry.depth = score.depth ?? 0;
+    await store.zAdd(bKey, { score: cand, member: username });
+    await store.set(eKey, JSON.stringify(entry));
     const count = await store.zCard(bKey);
     if (count > size) {
-      // Drop everything from rank `size` up (the slowest), keeping the top N.
       await store.zRemRangeByRank(bKey, size, -1);
     }
   }
 
   const storedBest = await readBest(store, postId, username);
-  const dayBest: Score = improved ? score : { time: existing!, hits: existingHits! };
-  const allTimeBest =
-    !storedBest ||
-    dayBest.time < storedBest.time ||
-    (dayBest.time === storedBest.time && dayBest.hits < storedBest.hits)
-      ? dayBest
-      : storedBest;
+  const dayBest: Score =
+    improved || !storedBest || storedBest.mode !== mode
+      ? score
+      : storedBest.mode === mode && betterAllTime(score, storedBest)
+        ? score
+        : storedBest;
+  const allTimeBest = betterAllTime(dayBest, storedBest) ? dayBest : storedBest!;
   await store.set(bestKey(postId, username), JSON.stringify(allTimeBest));
 
-  const leaderboard = await readBoard(store, postId, day, size);
+  const leaderboard = await readBoard(store, postId, day, mode, size);
   const rank = await store.zRank(bKey, username);
 
   return { best: allTimeBest, leaderboard, rank: rank === undefined ? null : rank + 1 };

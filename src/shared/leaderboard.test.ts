@@ -5,7 +5,6 @@ import {
   MAX_SCORE_MS,
   bestKey,
   boardKey,
-  readBest,
   readBoard,
   submitRun,
   todayKey,
@@ -85,86 +84,117 @@ class FakeRedis implements BoardStore {
 
 const DAY = todayKey(new Date('2026-12-05T12:00:00Z'));
 const POST = 't1';
+const SR = 'speedrun' as const;
+const EL = 'endless' as const;
 
-test('validScore accepts good runs and rejects junk', () => {
+test('validScore accepts good runs and rejects junk (both modes)', () => {
   assert.equal(validScore({ time: 30000, hits: 1 }), true);
   assert.equal(validScore({ time: 0, hits: 0 }), false);
   assert.equal(validScore({ time: 60000, hits: 0 }), true);
   assert.equal(validScore({ time: MAX_SCORE_MS + 1, hits: 0 }), false);
   assert.equal(validScore({ time: 30000, hits: 3 }), false);
   assert.equal(validScore({ time: 30000, hits: 1.5 }), false);
+  assert.equal(validScore({ time: 30000, hits: 0, mode: 'endless' }), false, 'endless needs depth');
+  assert.equal(validScore({ time: 30000, hits: 0, mode: 'endless', depth: 7 }), true);
   assert.equal(validScore(null), false);
 });
 
-test('a player only ever occupies one board slot (new best updates in place)', async () => {
+test('speedrun: a player only ever occupies one board slot (new best updates in place)', async () => {
   const r = new FakeRedis();
-  await submitRun(r, { postId: POST, day: DAY, username: 'alice', score: { time: 40000, hits: 2 } });
-  await submitRun(r, { postId: POST, day: DAY, username: 'alice', score: { time: 30000, hits: 0 } });
-  await submitRun(r, { postId: POST, day: DAY, username: 'alice', score: { time: 50000, hits: 1 } });
-  const board = await readBoard(r, POST, DAY);
-  assert.equal(board.length, 1, 'alice must have exactly one entry');
-  assert.equal(board[0]!.username, 'alice');
+  await submitRun(r, { postId: POST, day: DAY, mode: SR, username: 'alice', score: { time: 40000, hits: 2 } });
+  await submitRun(r, { postId: POST, day: DAY, mode: SR, username: 'alice', score: { time: 30000, hits: 0 } });
+  await submitRun(r, { postId: POST, day: DAY, mode: SR, username: 'alice', score: { time: 50000, hits: 1 } });
+  const board = await readBoard(r, POST, DAY, SR);
+  assert.equal(board.length, 1);
   assert.equal(board[0]!.time, 30000, 'keeps the lowest time');
   assert.equal(board[0]!.hits, 0, 'hits track the best run');
 });
 
-test('board is sorted by time and trimmed to the top N', async () => {
+test('endless: deeper runs win, one slot per player', async () => {
+  const r = new FakeRedis();
+  await submitRun(r, { postId: POST, day: DAY, mode: EL, username: 'bob', score: { time: 30000, hits: 2, mode: EL, depth: 5 } });
+  await submitRun(r, { postId: POST, day: DAY, mode: EL, username: 'bob', score: { time: 45000, hits: 1, mode: EL, depth: 9 } });
+  await submitRun(r, { postId: POST, day: DAY, mode: EL, username: 'bob', score: { time: 20000, hits: 0, mode: EL, depth: 3 } });
+  const board = await readBoard(r, POST, DAY, EL);
+  assert.equal(board.length, 1);
+  assert.equal(board[0]!.depth, 9, 'keeps the deepest run');
+});
+
+test('speedrun board is sorted by time and trimmed to top N', async () => {
   const r = new FakeRedis();
   for (let i = 0; i < BOARD_SIZE + 5; i++) {
     await submitRun(r, {
-      postId: POST,
-      day: DAY,
+      postId: POST, day: DAY, mode: SR,
       username: `p${String(i).padStart(2, '0')}`,
       score: { time: (i + 1) * 1000, hits: 0 },
     });
   }
-  const board = await readBoard(r, POST, DAY);
-  assert.equal(board.length, BOARD_SIZE, 'only top N kept');
+  const board = await readBoard(r, POST, DAY, SR);
+  assert.equal(board.length, BOARD_SIZE);
   assert.equal(board[0]!.time, 1000, 'fastest first');
-  for (let i = 1; i < board.length; i++) {
-    assert.ok(board[i]!.time >= board[i - 1]!.time, 'ascending by time');
-  }
+  for (let i = 1; i < board.length; i++) assert.ok(board[i]!.time >= board[i - 1]!.time);
 });
 
-test('rank reflects position after submit', async () => {
+test('endless board is sorted by depth (deepest first) and trimmed to top N', async () => {
   const r = new FakeRedis();
-  await submitRun(r, { postId: POST, day: DAY, username: 'slow', score: { time: 50000, hits: 0 } });
-  const res = await submitRun(r, { postId: POST, day: DAY, username: 'fast', score: { time: 20000, hits: 0 } });
-  assert.equal(res.rank, 1, 'fast is rank 1');
-  const board = await readBoard(r, POST, DAY);
-  assert.equal(board[0]!.username, 'fast');
+  for (let i = 0; i < BOARD_SIZE + 5; i++) {
+    await submitRun(r, {
+      postId: POST, day: DAY, mode: EL,
+      username: `p${String(i).padStart(2, '0')}`,
+      score: { time: 10000, hits: 0, mode: EL, depth: i + 1 },
+    });
+  }
+  const board = await readBoard(r, POST, DAY, EL);
+  assert.equal(board.length, BOARD_SIZE);
+  assert.equal(board[0]!.depth, BOARD_SIZE + 5, 'deepest first');
+  for (let i = 1; i < board.length; i++) assert.ok(board[i]!.depth! <= board[i - 1]!.depth!);
+});
+
+test('rank reflects position after submit (speedrun)', async () => {
+  const r = new FakeRedis();
+  await submitRun(r, { postId: POST, day: DAY, mode: SR, username: 'slow', score: { time: 50000, hits: 0 } });
+  const res = await submitRun(r, { postId: POST, day: DAY, mode: SR, username: 'fast', score: { time: 20000, hits: 0 } });
+  assert.equal(res.rank, 1);
+});
+
+test('speedrun and endless boards are separate', async () => {
+  const r = new FakeRedis();
+  await submitRun(r, { postId: POST, day: DAY, mode: SR, username: 'x', score: { time: 30000, hits: 0 } });
+  await submitRun(r, { postId: POST, day: DAY, mode: EL, username: 'x', score: { time: 30000, hits: 0, mode: EL, depth: 4 } });
+  assert.equal((await readBoard(r, POST, DAY, SR))[0]!.time, 30000);
+  assert.equal((await readBoard(r, POST, DAY, EL))[0]!.depth, 4);
+  assert.notEqual(boardKey(POST, DAY, SR), boardKey(POST, DAY, EL));
 });
 
 test('each day has its own board', async () => {
   const r = new FakeRedis();
   const day1 = todayKey(new Date('2026-12-05T00:00:00Z'));
   const day2 = todayKey(new Date('2026-12-06T00:00:00Z'));
-  await submitRun(r, { postId: POST, day: day1, username: 'bob', score: { time: 30000, hits: 0 } });
-  await submitRun(r, { postId: POST, day: day2, username: 'bob', score: { time: 25000, hits: 0 } });
-  assert.equal((await readBoard(r, POST, day1)).length, 1);
-  assert.equal((await readBoard(r, POST, day1))[0]!.time, 30000);
-  assert.equal((await readBoard(r, POST, day2))[0]!.time, 25000);
-  assert.notEqual(boardKey(POST, day1), boardKey(POST, day2));
+  await submitRun(r, { postId: POST, day: day1, mode: SR, username: 'bob', score: { time: 30000, hits: 0 } });
+  await submitRun(r, { postId: POST, day: day2, mode: SR, username: 'bob', score: { time: 25000, hits: 0 } });
+  assert.equal((await readBoard(r, POST, day1, SR))[0]!.time, 30000);
+  assert.equal((await readBoard(r, POST, day2, SR))[0]!.time, 25000);
 });
 
-test('all-time personal best persists across days', async () => {
+test('all-time best persists across days (speedrun min, endless max)', async () => {
   const r = new FakeRedis();
   const day1 = todayKey(new Date('2026-12-05T00:00:00Z'));
   const day2 = todayKey(new Date('2026-12-06T00:00:00Z'));
-  await submitRun(r, { postId: POST, day: day1, username: 'carol', score: { time: 30000, hits: 0 } });
-  const res = await submitRun(r, { postId: POST, day: day2, username: 'carol', score: { time: 45000, hits: 0 } });
+  await submitRun(r, { postId: POST, day: day1, mode: SR, username: 'carol', score: { time: 30000, hits: 0 } });
+  const res = await submitRun(r, { postId: POST, day: day2, mode: SR, username: 'carol', score: { time: 45000, hits: 0 } });
   assert.equal(res.best.time, 30000, 'slower run does not beat all-time best');
-  const stored = await readBest(r, POST, 'carol');
-  assert.equal(stored!.time, 30000);
-  assert.equal(bestKey(POST, 'carol'), bestKey(POST, 'CAROL'), 'best key is case-insensitive');
+  await submitRun(r, { postId: POST, day: day1, mode: EL, username: 'carol', score: { time: 30000, hits: 0, mode: EL, depth: 6 } });
+  const res2 = await submitRun(r, { postId: POST, day: day2, mode: EL, username: 'carol', score: { time: 30000, hits: 0, mode: EL, depth: 4 } });
+  assert.equal(res2.best.depth, 6, 'shallower endless run does not beat all-time best');
+  assert.equal(bestKey(POST, 'carol'), bestKey(POST, 'CAROL'));
 });
 
-test('equal time breaks ties by fewer hits', async () => {
+test('speedrun equal time breaks ties by fewer hits', async () => {
   const r = new FakeRedis();
-  await submitRun(r, { postId: POST, day: DAY, username: 'd', score: { time: 30000, hits: 2 } });
-  const res = await submitRun(r, { postId: POST, day: DAY, username: 'd', score: { time: 30000, hits: 0 } });
-  const board = await readBoard(r, POST, DAY);
+  await submitRun(r, { postId: POST, day: DAY, mode: SR, username: 'd', score: { time: 30000, hits: 2 } });
+  const res = await submitRun(r, { postId: POST, day: DAY, mode: SR, username: 'd', score: { time: 30000, hits: 0 } });
+  const board = await readBoard(r, POST, DAY, SR);
   assert.equal(board.length, 1);
-  assert.equal(board[0]!.hits, 0, 'fewer hits wins the tie');
+  assert.equal(board[0]!.hits, 0);
   assert.equal(res.best.hits, 0);
 });

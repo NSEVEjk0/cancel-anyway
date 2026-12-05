@@ -12,11 +12,12 @@ import {
   betterScore,
   contains,
   createRun,
+  effectiveStage,
   formatDuration,
   formatElapsed,
   wavesAt,
 } from '../shared/game';
-import type { Pointer, Run, WaveInstance } from '../shared/game';
+import type { GameMode, Pointer, Run, WaveInstance } from '../shared/game';
 import type { InitResponse, LeaderboardEntry, Score, SubmitResponse } from '../shared/api';
 
 type Mode = 'ready' | 'playing' | 'paused' | 'finished';
@@ -67,6 +68,7 @@ const App = () => {
   const [soundOn, setSoundOn] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [announce, setAnnounce] = useState('');
+  const [selectedMode, setSelectedMode] = useState<GameMode>('speedrun');
 
   const arenaRef = useRef<HTMLDivElement | null>(null);
   const pointerRef = useRef<Pointer>({ x: FIELD.width / 2, y: FIELD.height / 2, inside: false, held: false });
@@ -91,7 +93,7 @@ const App = () => {
     let alive = true;
     void (async () => {
       try {
-        const res = await fetch('/api/init');
+        const res = await fetch(`/api/init?mode=${selectedMode}`);
         if (!res.ok) return;
         const data: InitResponse = await res.json();
         if (!alive) return;
@@ -106,7 +108,7 @@ const App = () => {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [selectedMode]);
 
   const submitScore = useCallback(async (score: Score) => {
     try {
@@ -163,23 +165,28 @@ const App = () => {
 
   const finish = useCallback(
     (finalRun: Run) => {
+      const endless = finalRun.mode === 'endless';
       const won = finalRun.result === 'cancelled';
-      const score: Score = { time: Math.round(finalRun.elapsed), hits: finalRun.hits };
-      const isRecord = won && betterScore(score, best);
+      const score: Score = endless
+        ? { time: Math.round(finalRun.elapsed), hits: finalRun.hits, mode: 'endless', depth: finalRun.depth }
+        : { time: Math.round(finalRun.elapsed), hits: finalRun.hits, mode: 'speedrun' };
+      const isRecord = endless
+        ? finalRun.depth > 0 && (!best || best.mode !== 'endless' || finalRun.depth > (best.depth ?? 0))
+        : won && betterScore(score, best);
       if (isRecord) {
         setBest(score);
         try {
           localStorage.setItem(BEST_KEY, JSON.stringify(score));
         } catch {
-          // Keep the best time for this visit when storage is unavailable.
+          // Keep the best for this visit when storage is unavailable.
         }
       }
       setMode('finished');
       modeRef.current = 'finished';
       tone(won ? 'win' : 'lose');
-      const title = won ? 'Subscription cancelled' : 'Cancellation blocked';
+      const title = endless ? 'Run over' : won ? 'Subscription cancelled' : 'Cancellation blocked';
       setAnnounce(title);
-      if (won && !submittedRef.current) {
+      if (!submittedRef.current && (endless || won)) {
         submittedRef.current = true;
         void submitScore(score);
       }
@@ -268,27 +275,31 @@ const App = () => {
     }
   }, []);
 
-  const start = useCallback(() => {
-    releaseInput(true);
-    keyboardRef.current = false;
-    submittedRef.current = false;
-    const first = STAGES[0]!;
-    pointerRef.current = {
-      x: first.target.x + first.target.width / 2,
-      y: first.target.y + first.target.height + 35,
-      inside: false,
-      held: false,
-    };
-    const fresh = createRun();
-    runRef.current = fresh;
-    setRun(fresh);
-    setRank(null);
-    lastRef.current = null;
-    modeRef.current = 'playing';
-    setMode('playing');
-    tone('start');
-    arenaRef.current?.focus();
-  }, [releaseInput, tone]);
+  const start = useCallback(
+    (m: GameMode) => {
+      releaseInput(true);
+      keyboardRef.current = false;
+      submittedRef.current = false;
+      setSelectedMode(m);
+      const first = STAGES[0]!;
+      pointerRef.current = {
+        x: first.target.x + first.target.width / 2,
+        y: first.target.y + first.target.height + 35,
+        inside: false,
+        held: false,
+      };
+      const fresh = createRun(m);
+      runRef.current = fresh;
+      setRun(fresh);
+      setRank(null);
+      lastRef.current = null;
+      modeRef.current = 'playing';
+      setMode('playing');
+      tone('start');
+      arenaRef.current?.focus();
+    },
+    [releaseInput, tone]
+  );
 
   const pause = useCallback(
     (focus = true) => {
@@ -369,7 +380,7 @@ const App = () => {
 
   /* -------------------------------- render ------------------------------- */
 
-  const stage = STAGES[run.stage]!;
+  const stage = effectiveStage(run);
   const progress = Math.round((run.held / stage.required) * 100);
   const onTarget = pointerRef.current.inside && contains(stage.target, pointerRef.current.x, pointerRef.current.y);
   const isFilling = mode === 'playing' && pointerRef.current.held && onTarget && run.elapsed >= run.protectedUntil;
@@ -545,19 +556,21 @@ const App = () => {
                 ×
               </div>
               <h2>
-                {mode === 'ready' && 'Ready to cancel?'}
+                {mode === 'ready' && 'Choose your mode'}
                 {mode === 'paused' && 'Paused'}
-                {mode === 'finished' && (won ? 'Subscription cancelled' : 'Cancellation blocked')}
+                {mode === 'finished' && (run.mode === 'endless' ? 'Run over' : won ? 'Subscription cancelled' : 'Cancellation blocked')}
               </h2>
               <p>
-                {mode === 'ready' && 'Hold the green button to fill it up. Get out of the way when a pop-up comes through.'}
+                {mode === 'ready' && 'Speedrun: clear all 5 levels as fast as you can. Endless: survive the escalating pop-ups until your 3 lives run out.'}
                 {mode === 'paused' && 'Your time is stopped.'}
                 {mode === 'finished' &&
-                  (won
-                    ? rank
-                      ? `Ranked #${rank} on today's board.`
-                      : 'No renewal today.'
-                    : `You reached level ${run.stage + 1} of ${STAGES.length}.`)}
+                  (run.mode === 'endless'
+                    ? `You reached depth ${run.depth} — ${formatDuration(run.elapsed)} survived.`
+                    : won
+                      ? rank
+                        ? `Ranked #${rank} on today's board.`
+                        : 'No renewal today.'
+                      : `You reached level ${run.stage + 1} of ${STAGES.length}.`)}
               </p>
 
               {(mode === 'finished' || mode === 'paused') && (
@@ -570,36 +583,64 @@ const App = () => {
                     <dt>Lives left</dt>
                     <dd>{remainingLives}</dd>
                   </div>
-                  <div>
-                    <dt>Best</dt>
-                    <dd>{best ? formatDuration(best.time) : '—'}</dd>
-                  </div>
+                  {run.mode === 'endless' ? (
+                    <div>
+                      <dt>Best depth</dt>
+                      <dd>{best && best.mode === 'endless' ? best.depth : '—'}</dd>
+                    </div>
+                  ) : (
+                    <div>
+                      <dt>Best</dt>
+                      <dd>{best ? formatDuration(best.time) : '—'}</dd>
+                    </div>
+                  )}
                 </dl>
               )}
 
               <div className="ca-overlay-actions">
-                <button
-                  className="ca-primary"
-                  type="button"
-                  onClick={() => {
-                    if (mode === 'paused') resume();
-                    else start();
-                  }}
-                >
-                  {mode === 'paused' ? 'Resume' : mode === 'finished' ? 'Play again' : 'Start run'}{' '}
-                  <span aria-hidden="true">↗</span>
-                </button>
-                {mode === 'finished' && won && (
-                  <button
-                    className="ca-secondary"
-                    type="button"
-                    onClick={() => {
-                      const text = `Cancel Anyway · Beat all ${STAGES.length} levels in ${formatDuration(run.elapsed)}.`;
-                      void navigator.clipboard?.writeText(text);
-                    }}
-                  >
-                    Copy result
+                {mode === 'ready' && (
+                  <>
+                    <button className="ca-primary" type="button" onClick={() => start('speedrun')}>
+                      Speedrun <span aria-hidden="true">↗</span>
+                    </button>
+                    <button className="ca-secondary" type="button" onClick={() => start('endless')}>
+                      Endless ∞
+                    </button>
+                  </>
+                )}
+                {mode === 'paused' && (
+                  <button className="ca-primary" type="button" onClick={() => resume()}>
+                    Resume <span aria-hidden="true">↗</span>
                   </button>
+                )}
+                {mode === 'finished' && (
+                  <>
+                    <button className="ca-primary" type="button" onClick={() => start(selectedMode)}>
+                      Play again <span aria-hidden="true">↗</span>
+                    </button>
+                    <button
+                      className="ca-secondary"
+                      type="button"
+                      onClick={() => {
+                        modeRef.current = 'ready';
+                        setMode('ready');
+                      }}
+                    >
+                      Change mode
+                    </button>
+                    {won && run.mode === 'speedrun' && (
+                      <button
+                        className="ca-secondary"
+                        type="button"
+                        onClick={() => {
+                          const text = `Cancel Anyway · Beat all ${STAGES.length} levels in ${formatDuration(run.elapsed)}.`;
+                          void navigator.clipboard?.writeText(text);
+                        }}
+                      >
+                        Copy result
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -618,7 +659,15 @@ const App = () => {
             ))}
           </div>
           <div className="ca-best">
-            Best time <strong>{best ? formatDuration(best.time) : '—'}</strong>
+            {run.mode === 'endless' ? (
+              <>
+                Depth <strong>{run.depth}</strong>
+              </>
+            ) : (
+              <>
+                Best time <strong>{best ? formatDuration(best.time) : '—'}</strong>
+              </>
+            )}
           </div>
         </footer>
       </section>
@@ -631,8 +680,16 @@ const App = () => {
           </div>
           <div className="ca-personal-stats">
             <div>
-              <span className="ca-personal-label">Best time</span>
-              <strong className="ca-personal-value">{best ? formatDuration(best.time) : '—'}</strong>
+              <span className="ca-personal-label">{selectedMode === 'endless' ? 'Best depth' : 'Best time'}</span>
+              <strong className="ca-personal-value">
+                {selectedMode === 'endless'
+                  ? best && best.mode === 'endless'
+                    ? best.depth
+                    : '—'
+                  : best
+                    ? formatDuration(best.time)
+                    : '—'}
+              </strong>
             </div>
             <div>
               <span className="ca-personal-label">Lives left</span>
@@ -645,28 +702,34 @@ const App = () => {
           </div>
           {myToday && (
             <p className="ca-personal-foot">
-              Today: {formatDuration(myToday.time)} · {TOTAL_CHANCES - myToday.hits}{' '}
+              Today:{' '}
+              {selectedMode === 'endless' ? `depth ${myToday.depth}` : formatDuration(myToday.time)} ·{' '}
+              {TOTAL_CHANCES - myToday.hits}{' '}
               {TOTAL_CHANCES - myToday.hits === 1 ? 'life' : 'lives'} left
             </p>
           )}
         </div>
         <div className="ca-board">
           <div className="ca-board-head">
-            <h2>Today’s leaderboard</h2>
+            <h2>{selectedMode === 'endless' ? 'Today’s endless board' : 'Today’s leaderboard'}</h2>
             <span>
               {username && username !== 'you' ? `${username} · ` : ''}
               {today || 'daily'}
             </span>
           </div>
           {leaderboard.length === 0 ? (
-            <p className="ca-board-empty">No runs yet today. Be the first to cancel.</p>
+            <p className="ca-board-empty">
+              {selectedMode === 'endless' ? 'No runs yet today. Set the first depth.' : 'No runs yet today. Be the first to cancel.'}
+            </p>
           ) : (
             <ol className="ca-board-list">
               {leaderboard.slice(0, 7).map((entry, i) => (
                 <li key={`${entry.username}-${i}`}>
                   <span className="ca-board-rank">{i + 1}</span>
                   <span className="ca-board-name">{entry.username}</span>
-                  <span className="ca-board-time">{formatDuration(entry.time)}</span>
+                  <span className="ca-board-time">
+                    {selectedMode === 'endless' ? `depth ${entry.depth ?? 0}` : formatDuration(entry.time)}
+                  </span>
                 </li>
               ))}
             </ol>

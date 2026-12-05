@@ -1,7 +1,10 @@
+export type GameMode = 'speedrun' | 'endless';
+
 export type InitResponse = {
   type: 'init';
   postId: string;
   username: string;
+  mode: GameMode;
   best: Score | null;
   leaderboard: LeaderboardEntry[];
   today: string;
@@ -10,12 +13,17 @@ export type InitResponse = {
 export type Score = {
   time: number;
   hits: number;
+  mode?: GameMode;
+  /** Endless only: stages cleared. */
+  depth?: number;
 };
 
 export type LeaderboardEntry = {
   username: string;
   time: number;
   hits: number;
+  /** Endless only. */
+  depth?: number;
 };
 
 export type SubmitResponse = {

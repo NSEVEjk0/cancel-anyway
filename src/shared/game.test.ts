@@ -8,6 +8,7 @@ import {
   betterScore,
   contains,
   createRun,
+  effectiveStage,
   waveAt,
   wavesAt,
 } from './game.ts';
@@ -122,4 +123,27 @@ test('a faster run wins and ties go to the player with more lives left', () => {
   assert.equal(betterScore({ time: 29_000, hits: 0 }, saved), false);
   assert.equal(betterScore({ time: 27_000, hits: 2 }, saved), true);
   assert.equal(betterScore({ time: 28_000, hits: 0 }, saved), true);
+});
+test('endless mode scales up: faster waves, bigger bands, longer hold', () => {
+  const easy = effectiveStage({ ...createRun('endless'), lap: 0 });
+  const hard = effectiveStage({ ...createRun('endless'), lap: 8 });
+  assert.ok(hard.waveTime < easy.waveTime, 'waves get faster');
+  assert.ok(hard.required > easy.required, 'hold requirement grows');
+  assert.ok(hard.waves[0]!.width >= easy.waves[0]!.width, 'bands grow');
+});
+
+test('endless mode eventually kills even a frame-perfect player', () => {
+  const run = createRun('endless');
+  let steps = 0;
+  while (!run.result && steps < 400_000) {
+    const stage = effectiveStage(run);
+    const aimed = aimAtTarget(stage);
+    const danger = wavesAt(stage, run.stageTime + 16).some(
+      (wave) => wave?.kind === 'attack' && contains(wave.rect, aimed.x, aimed.y)
+    );
+    advance(run, 16, danger ? { x: 35, y: 35, inside: true, held: false } : aimed);
+    steps += 1;
+  }
+  assert.equal(run.result, 'blocked', 'the endless climb is eventually lethal');
+  assert.ok(run.depth > 5, 'the player cleared more than one full lap first');
 });

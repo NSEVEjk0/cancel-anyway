@@ -242,6 +242,7 @@ export function wavesAt(stage: Stage, stageTime: number): (WaveInstance | null)[
 }
 
 export type RunResult = 'cancelled' | 'blocked' | null;
+export type GameMode = 'speedrun' | 'endless';
 
 export interface Run {
   stage: number;
@@ -251,6 +252,11 @@ export interface Run {
   hits: number;
   protectedUntil: number;
   result: RunResult;
+  mode: GameMode;
+  /** Endless only: completed laps of the 5-stage cycle. */
+  lap: number;
+  /** Stages cleared this run (score for endless). */
+  depth: number;
 }
 
 export interface Pointer {
@@ -260,7 +266,7 @@ export interface Pointer {
   held: boolean;
 }
 
-export function createRun(): Run {
+export function createRun(mode: GameMode = 'speedrun'): Run {
   return {
     stage: 0,
     stageTime: 0,
@@ -269,13 +275,59 @@ export function createRun(): Run {
     hits: 0,
     protectedUntil: 0,
     result: null,
+    mode,
+    lap: 0,
+    depth: 0,
   };
+}
+
+function scalePattern(p: StagePattern, t: number, g: number): StagePattern {
+  return {
+    ...p,
+    lead: Math.max(120, p.lead * t),
+    waveTime: Math.max(150, p.waveTime * t),
+    warning: Math.max(90, p.warning * t),
+    travel: Math.max(140, p.travel * t),
+    waves: p.waves.map((w) => ({
+      ...w,
+      width: Math.min(FIELD.width, w.width * g),
+      height: Math.min(FIELD.height, w.height * g),
+    })),
+  };
+}
+
+/**
+ * The stage in effect for the current run. In endless mode each completed lap
+ * scales timing down (faster waves), grows the pop-up bands, and raises the
+ * required hold — so difficulty climbs without bound and the field eventually
+ * has no safe space, overwhelming even a perfect player.
+ */
+export function effectiveStage(run: Run): Stage {
+  const base = STAGES[run.stage]!;
+  if (run.mode !== 'endless' || run.lap === 0) return base;
+  const t = Math.pow(0.82, run.lap);
+  const g = 1 + 0.08 * run.lap;
+  const s: Stage = {
+    ...base,
+    required: Math.round(base.required * (1 + 0.12 * run.lap)),
+    lead: Math.max(120, base.lead * t),
+    waveTime: Math.max(150, base.waveTime * t),
+    warning: Math.max(90, base.warning * t),
+    travel: Math.max(140, base.travel * t),
+    waves: base.waves.map((w) => ({
+      ...w,
+      width: Math.min(FIELD.width, w.width * g),
+      height: Math.min(FIELD.height, w.height * g),
+    })),
+  };
+  if (base.secondary) s.secondary = scalePattern(base.secondary, t, g);
+  return s;
 }
 
 export function advance(run: Run, delta: number, pointer: Pointer): void {
   if (run.result || !Number.isFinite(delta) || delta <= 0) return;
 
-  const stage = STAGES[run.stage]!;
+  const stage = effectiveStage(run);
   run.elapsed += delta;
   run.stageTime += delta;
 
@@ -302,6 +354,19 @@ export function advance(run: Run, delta: number, pointer: Pointer): void {
 
   run.held += delta;
   if (run.held < stage.required) return;
+
+  // Stage cleared.
+  run.depth += 1;
+  if (run.mode === 'endless') {
+    run.stage += 1;
+    if (run.stage >= STAGES.length) {
+      run.stage = 0;
+      run.lap += 1;
+    }
+    run.stageTime = 0;
+    run.held = 0;
+    return;
+  }
   if (run.stage === STAGES.length - 1) {
     run.held = stage.required;
     run.result = 'cancelled';
