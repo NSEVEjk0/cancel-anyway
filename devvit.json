@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "Cancel Anyway",
+  "name": "cancel-anyway",
   "post": {
     "dir": "dist/client",
     "entrypoints": {
