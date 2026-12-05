@@ -45,7 +45,7 @@ export interface Stage {
   secondary?: StagePattern;
 }
 
-export const STAGES: Stage[] = [
+const BASE_STAGES: Stage[] = [
   {
     id: 'cookies',
     label: 'Cookies',
@@ -160,6 +160,8 @@ export const STAGES: Stage[] = [
     },
   },
 ];
+
+export const STAGES: Stage[] = BASE_STAGES;
 
 export interface Rect {
   x: number;
@@ -306,19 +308,24 @@ export function endlessWaves(run: Run): WaveInstance[] {
   const speed = Math.pow(0.8, cycle);
   const warn = Math.max(60, 480 * speed);
   const travel = Math.max(55, 820 * speed);
-  const stagger = Math.max(90, 640 * speed);
+  const stagger = Math.max(70, 600 * speed);
+  const gap = Math.max(50, 260 * speed);
+  const period = warn + travel + gap; // each slot repeats continuously
   // Bands grow with depth until they blanket the field — no safe spot remains.
   const band = Math.min(FIELD.height, 120 * (1 + 0.12 * cycle));
   const len = Math.min(FIELD.width, 200 * (1 + 0.1 * cycle));
   const out: WaveInstance[] = [];
+  const t = run.stageTime;
   for (let i = 0; i < count; i++) {
-    const local = run.stageTime - i * stagger;
-    if (local < 0) continue;
-    const edge = (i + cycle) % 4;
-    const horizontal = edge === 1 || edge === 3; // from left / right
+    const shifted = t - i * stagger;
+    if (shifted < 0) continue;
+    const occ = Math.floor(shifted / period); // which repetition (varies position)
+    const local = shifted - occ * period;
+    const edge = (i + occ) % 4; // 0 top, 1 right, 2 bottom, 3 left
+    const horizontal = edge === 1 || edge === 3;
     const dir: 1 | -1 = edge === 0 || edge === 3 ? 1 : -1;
     const crossMax = (horizontal ? FIELD.height : FIELD.width) - band;
-    const cross = band / 2 + hash01(i * 131 + cycle * 977) * crossMax;
+    const cross = band / 2 + hash01(i * 131 + occ * 977 + cycle * 53) * crossMax;
     if (local < warn) {
       out.push({
         index: i,
