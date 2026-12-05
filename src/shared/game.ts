@@ -281,47 +281,79 @@ export function createRun(mode: GameMode = 'speedrun'): Run {
   };
 }
 
-function scalePattern(p: StagePattern, t: number, g: number): StagePattern {
-  return {
-    ...p,
-    lead: Math.max(120, p.lead * t),
-    waveTime: Math.max(150, p.waveTime * t),
-    warning: Math.max(90, p.warning * t),
-    travel: Math.max(140, p.travel * t),
-    waves: p.waves.map((w) => ({
-      ...w,
-      width: Math.min(FIELD.width, w.width * g),
-      height: Math.min(FIELD.height, w.height * g),
-    })),
-  };
+/** The button/target stage in effect (endless uses the normal stage). */
+export function effectiveStage(run: Run): Stage {
+  return STAGES[run.stage]!;
+}
+
+/** Deterministic pseudo-random in [0,1) from an integer seed (no Math.random). */
+function hash01(n: number): number {
+  let x = (n | 0) + 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x21f0aaad);
+  x = Math.imul(x ^ (x >>> 15), 0x735a2d97);
+  x = (x ^ (x >>> 15)) >>> 0;
+  return x / 4294967296;
 }
 
 /**
- * The stage in effect for the current run. In endless mode each completed lap
- * scales timing down (faster waves), grows the pop-up bands, and raises the
- * required hold — so difficulty climbs without bound and the field eventually
- * has no safe space, overwhelming even a perfect player.
+ * Endless waves (after the 5 base levels): up to 5 concurrent pop-ups from
+ * different edges at staggered times, each cycle faster without bound. The
+ * count ramps 3 -> 4 -> 5; travel shrinks geometrically toward a floor.
  */
-export function effectiveStage(run: Run): Stage {
-  const base = STAGES[run.stage]!;
-  if (run.mode !== 'endless' || run.lap === 0) return base;
-  const t = Math.pow(0.82, run.lap);
-  const g = 1 + 0.08 * run.lap;
-  const s: Stage = {
-    ...base,
-    required: Math.round(base.required * (1 + 0.12 * run.lap)),
-    lead: Math.max(120, base.lead * t),
-    waveTime: Math.max(150, base.waveTime * t),
-    warning: Math.max(90, base.warning * t),
-    travel: Math.max(140, base.travel * t),
-    waves: base.waves.map((w) => ({
-      ...w,
-      width: Math.min(FIELD.width, w.width * g),
-      height: Math.min(FIELD.height, w.height * g),
-    })),
-  };
-  if (base.secondary) s.secondary = scalePattern(base.secondary, t, g);
-  return s;
+export function endlessWaves(run: Run): WaveInstance[] {
+  const cycle = Math.max(0, run.depth - STAGES.length); // 0 just after clearing 5
+  const count = Math.min(5, 3 + Math.floor(cycle / 2)); // 3,3,4,4,5,5,...
+  const speed = Math.pow(0.8, cycle);
+  const warn = Math.max(60, 480 * speed);
+  const travel = Math.max(55, 820 * speed);
+  const stagger = Math.max(90, 640 * speed);
+  // Bands grow with depth until they blanket the field — no safe spot remains.
+  const band = Math.min(FIELD.height, 120 * (1 + 0.12 * cycle));
+  const len = Math.min(FIELD.width, 200 * (1 + 0.1 * cycle));
+  const out: WaveInstance[] = [];
+  for (let i = 0; i < count; i++) {
+    const local = run.stageTime - i * stagger;
+    if (local < 0) continue;
+    const edge = (i + cycle) % 4;
+    const horizontal = edge === 1 || edge === 3; // from left / right
+    const dir: 1 | -1 = edge === 0 || edge === 3 ? 1 : -1;
+    const crossMax = (horizontal ? FIELD.height : FIELD.width) - band;
+    const cross = band / 2 + hash01(i * 131 + cycle * 977) * crossMax;
+    if (local < warn) {
+      out.push({
+        index: i,
+        kind: 'warning',
+        direction: dir,
+        axis: horizontal ? 'x' : 'y',
+        rect: horizontal
+          ? { x: 0, y: cross - band / 2, width: FIELD.width, height: band }
+          : { x: cross - band / 2, y: 0, width: band, height: FIELD.height },
+      });
+    } else if (local < warn + travel) {
+      const f = (local - warn) / travel;
+      const end = horizontal ? FIELD.width : FIELD.height;
+      const pos = dir === 1 ? -len + f * (end + len) : end - f * (end + len);
+      out.push({
+        index: i,
+        kind: 'attack',
+        axis: horizontal ? 'x' : 'y',
+        direction: dir,
+        label: 'POP-UP',
+        rect: horizontal
+          ? { x: pos, y: cross - band / 2, width: len, height: band }
+          : { x: cross - band / 2, y: pos, width: band, height: len },
+      });
+    }
+  }
+  return out;
+}
+
+/** All active waves for the run: endless spawner past level 5, else stage waves. */
+export function activeWaves(run: Run): (WaveInstance | null)[] {
+  if (run.mode === 'endless' && run.depth >= STAGES.length) {
+    return endlessWaves(run);
+  }
+  return wavesAt(effectiveStage(run), run.stageTime);
 }
 
 export function advance(run: Run, delta: number, pointer: Pointer): void {
@@ -334,7 +366,7 @@ export function advance(run: Run, delta: number, pointer: Pointer): void {
   if (
     pointer.inside &&
     run.elapsed >= run.protectedUntil &&
-    wavesAt(stage, run.stageTime).some(
+    activeWaves(run).some(
       (wave) => wave?.kind === 'attack' && contains(wave.rect, pointer.x, pointer.y)
     )
   ) {

@@ -7,8 +7,10 @@ import {
   advance,
   betterScore,
   contains,
+  activeWaves,
   createRun,
   effectiveStage,
+  endlessWaves,
   waveAt,
   wavesAt,
 } from './game.ts';
@@ -124,12 +126,20 @@ test('a faster run wins and ties go to the player with more lives left', () => {
   assert.equal(betterScore({ time: 27_000, hits: 2 }, saved), true);
   assert.equal(betterScore({ time: 28_000, hits: 0 }, saved), true);
 });
-test('endless mode scales up: faster waves, bigger bands, longer hold', () => {
-  const easy = effectiveStage({ ...createRun('endless'), lap: 0 });
-  const hard = effectiveStage({ ...createRun('endless'), lap: 8 });
-  assert.ok(hard.waveTime < easy.waveTime, 'waves get faster');
-  assert.ok(hard.required > easy.required, 'hold requirement grows');
-  assert.ok(hard.waves[0]!.width >= easy.waves[0]!.width, 'bands grow');
+test('endless waves ramp 3 -> 4 -> 5 per cycle as depth grows', () => {
+  const perCycle = (depth: number) => {
+    const run = { ...createRun('endless'), depth };
+    const seen = new Set<number>();
+    for (let t = 0; t < 6000; t += 8) {
+      run.stageTime = t;
+      for (const w of endlessWaves(run)) seen.add(w.index);
+    }
+    return seen.size;
+  };
+  assert.equal(perCycle(5), 3, '3 waves per cycle just after level 5');
+  assert.equal(perCycle(7), 4, '4 waves per cycle a bit deeper');
+  assert.equal(perCycle(9), 5, '5 waves per cycle deeper still');
+  assert.equal(perCycle(50), 5, 'capped at 5');
 });
 
 test('endless mode eventually kills even a frame-perfect player', () => {
@@ -138,7 +148,8 @@ test('endless mode eventually kills even a frame-perfect player', () => {
   while (!run.result && steps < 400_000) {
     const stage = effectiveStage(run);
     const aimed = aimAtTarget(stage);
-    const danger = wavesAt(stage, run.stageTime + 16).some(
+    const probe = { ...run, stageTime: run.stageTime + 16 };
+    const danger = activeWaves(probe).some(
       (wave) => wave?.kind === 'attack' && contains(wave.rect, aimed.x, aimed.y)
     );
     advance(run, 16, danger ? { x: 35, y: 35, inside: true, held: false } : aimed);

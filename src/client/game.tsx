@@ -11,11 +11,11 @@ import {
   advance,
   betterScore,
   contains,
+  activeWaves,
   createRun,
   effectiveStage,
   formatDuration,
   formatElapsed,
-  wavesAt,
 } from '../shared/game';
 import type { GameMode, Pointer, Run, WaveInstance } from '../shared/game';
 import type { InitResponse, LeaderboardEntry, Score, SubmitResponse } from '../shared/api';
@@ -385,7 +385,7 @@ const App = () => {
   const onTarget = pointerRef.current.inside && contains(stage.target, pointerRef.current.x, pointerRef.current.y);
   const isFilling = mode === 'playing' && pointerRef.current.held && onTarget && run.elapsed >= run.protectedUntil;
   const remainingLives = TOTAL_CHANCES - run.hits;
-  const waves: (WaveInstance | null)[] = mode === 'playing' ? wavesAt(stage, run.stageTime) : [];
+  const waves: (WaveInstance | null)[] = mode === 'playing' ? activeWaves(run) : [];
   const won = run.result === 'cancelled';
   const myTodayIdx = leaderboard.findIndex((e) => e.username === username);
   const myToday = myTodayIdx >= 0 ? leaderboard[myTodayIdx]! : null;
@@ -520,8 +520,7 @@ const App = () => {
             <small>{isFilling ? progress + '%' : 'Hold here'}</small>
           </div>
 
-          {[0, 1].map((slot) => {
-            const wave = waves[slot];
+          {waves.map((wave, slot) => {
             if (!wave) return null;
             if (wave.kind === 'warning') {
               return (
