@@ -371,7 +371,17 @@ progress::-moz-progress-bar { background: #68863f; }
 .ca-best { text-align: right; white-space: nowrap; }
 .ca-best strong { margin-left: 4px; color: var(--ink); font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
 
-.ca-below { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 22px; }
+.ca-below { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 16px; margin-top: 22px; align-items: start; }
+.ca-personal { border: 1px solid #4a5a3a; border-radius: 12px; background: #2b3524; padding: 14px 16px; }
+.ca-personal-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.ca-personal-head h2 { font-size: 15px; letter-spacing: -.02em; }
+.ca-personal-head span { color: var(--outside-muted); font: 11px/1 var(--mono); max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ca-personal-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ca-personal-stats > div { display: flex; flex-direction: column; gap: 3px; }
+.ca-personal-label { color: var(--outside-muted); font: 10px/1.2 var(--mono); text-transform: uppercase; letter-spacing: .03em; }
+.ca-personal-value { color: var(--accent); font: 700 clamp(14px, 2.4vw, 18px)/1.1 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
+.ca-personal-foot { margin-top: 10px; color: var(--outside-muted); font-size: 12px; }
+@media (max-width: 720px) { .ca-below { grid-template-columns: minmax(0, 1fr); } }
 .ca-board { border: 1px solid #3a4436; border-radius: 12px; background: #262d25; padding: 14px 16px; }
 .ca-board-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .ca-board-head h2 { font-size: 16px; letter-spacing: -.02em; }

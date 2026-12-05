@@ -376,6 +376,9 @@ const App = () => {
   const remainingLives = TOTAL_CHANCES - run.hits;
   const waves: (WaveInstance | null)[] = mode === 'playing' ? wavesAt(stage, run.stageTime) : [];
   const won = run.result === 'cancelled';
+  const myTodayIdx = leaderboard.findIndex((e) => e.username === username);
+  const myToday = myTodayIdx >= 0 ? leaderboard[myTodayIdx]! : null;
+  const myRank = myTodayIdx >= 0 ? myTodayIdx + 1 : rank;
 
   return (
     <div className="ca-shell">
@@ -621,6 +624,32 @@ const App = () => {
       </section>
 
       <div className="ca-below">
+        <div className="ca-personal">
+          <div className="ca-personal-head">
+            <h2>Your personal best</h2>
+            <span>{username && username !== 'you' ? username : 'you'}</span>
+          </div>
+          <div className="ca-personal-stats">
+            <div>
+              <span className="ca-personal-label">Best time</span>
+              <strong className="ca-personal-value">{best ? formatDuration(best.time) : '—'}</strong>
+            </div>
+            <div>
+              <span className="ca-personal-label">Lives left</span>
+              <strong className="ca-personal-value">{best ? TOTAL_CHANCES - best.hits : '—'}</strong>
+            </div>
+            <div>
+              <span className="ca-personal-label">Today’s rank</span>
+              <strong className="ca-personal-value">{myRank ? `#${myRank}` : '—'}</strong>
+            </div>
+          </div>
+          {myToday && (
+            <p className="ca-personal-foot">
+              Today: {formatDuration(myToday.time)} · {TOTAL_CHANCES - myToday.hits}{' '}
+              {TOTAL_CHANCES - myToday.hits === 1 ? 'life' : 'lives'} left
+            </p>
+          )}
+        </div>
         <div className="ca-board">
           <div className="ca-board-head">
             <h2>Today’s leaderboard</h2>
